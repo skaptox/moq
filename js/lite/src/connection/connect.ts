@@ -160,6 +160,12 @@ async function connectWebTransport(
 	// Only perform certificate fetch and URL rewrite when polyfill is not needed
 	// This is needed because WebTransport is a butt to work with in local development.
 	if (url.protocol === "http:") {
+		if (!isLocalhost(url)) {
+			throw new Error(
+				`insecure fingerprint fetch refused for non-local URL: ${url.toString()}; use https:// in production`,
+			);
+		}
+
 		const fingerprintUrl = new URL(url);
 		fingerprintUrl.pathname = "/certificate.sha256";
 		fingerprintUrl.search = "";
@@ -170,13 +176,17 @@ async function connectWebTransport(
 		const fingerprint = await Promise.race([fetch(fingerprintUrl), cancel]);
 		if (!fingerprint) return undefined;
 
+		if (!fingerprint.ok) {
+			throw new Error(`failed to fetch certificate fingerprint: ${fingerprint.status} ${fingerprint.statusText}`);
+		}
+
 		const fingerprintText = await Promise.race([fingerprint.text(), cancel]);
 		if (fingerprintText === undefined) return undefined;
 
 		finalOptions.serverCertificateHashes = (finalOptions.serverCertificateHashes || []).concat([
 			{
 				algorithm: "sha-256",
-				value: Hex.toBytes(fingerprintText),
+				value: Hex.toBytes(fingerprintText.trim()),
 			},
 		]);
 
@@ -195,6 +205,11 @@ async function connectWebTransport(
 	}
 
 	return quic;
+}
+
+function isLocalhost(url: URL): boolean {
+	const hostname = url.hostname;
+	return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
 }
 
 // TODO accept arguments to control the port/path used.
